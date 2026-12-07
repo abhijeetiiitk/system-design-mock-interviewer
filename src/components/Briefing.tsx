@@ -1,9 +1,9 @@
 import { PHASES } from '../data/phases'
 import { LEVEL_LABEL } from '../lib/prompts'
-import type { Session } from '../types'
+import type { Provider, Session } from '../types'
 import { Badge, Button, Card } from './ui'
 
-export function Briefing({ session, hasKey, onStart, onBack, onSettings }: { session: Session; hasKey: boolean; onStart: () => void; onBack: () => void; onSettings: () => void }) {
+export function Briefing({ session, provider, hasKey, onStart, onBack, onSettings }: { session: Session; provider: Provider; hasKey: boolean; onStart: () => void; onBack: () => void; onSettings: () => void }) {
   const p = session.problem
   return (
     <div className="mx-auto max-w-3xl px-5 py-8">
@@ -64,9 +64,15 @@ export function Briefing({ session, hasKey, onStart, onBack, onSettings }: { ses
         <li>• When time runs out you get a 15 s warning, then the next phase starts automatically.</li>
       </ul>
 
+      {provider === 'manual' && (
+        <div className="mt-4 flex items-center justify-between rounded-lg border border-line bg-panel p-3 text-sm text-slate-400">
+          Judging: manual. At the end you will save a bundle and have a Cursor chat agent evaluate it (live interviewer check-ins are off).
+          <Button onClick={onSettings}>Change</Button>
+        </div>
+      )}
       {!hasKey && (
         <div className="mt-4 flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
-          No Anthropic API key set: you can still run the interview, but the judge needs it afterwards.
+          No API key set for the selected judge: you can still run the interview, but you will need one (or the manual route) afterwards.
           <Button onClick={onSettings}>Open settings</Button>
         </div>
       )}

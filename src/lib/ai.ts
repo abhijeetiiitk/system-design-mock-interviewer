@@ -12,13 +12,26 @@ import {
 } from './prompts'
 import { sceneSummaryToText } from './scene'
 
+/** Provider-neutral content: text, or a named PNG (data URL). */
+export type Part = { kind: 'text'; text: string } | { kind: 'image'; name: string; dataUrl: string }
+
 export type ContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: 'image/png'; data: string } }
 
-const stripDataUrl = (d: string) => d.replace(/^data:image\/png;base64,/, '')
+export const stripDataUrl = (d: string) => d.replace(/^data:image\/png;base64,/, '')
 
-function problemBlock(s: Session): string {
+/** True when a live model call is possible (excludes the manual "judge in Cursor chat" provider). */
+export function aiConfigured(s: Settings): boolean {
+  return (s.provider === 'anthropic' && !!s.anthropicKey) || (s.provider === 'cursor' && !!s.cursorKey)
+}
+
+/** True when the user has everything they need for the chosen judging route. */
+export function judgeReady(s: Settings): boolean {
+  return s.provider === 'manual' || aiConfigured(s)
+}
+
+function problemText(s: Session): string {
   const p = s.problem
   return [
     `# Problem: ${p.title}`,
@@ -33,15 +46,18 @@ function problemBlock(s: Session): string {
     .join('\n')
 }
 
-function phaseBlocks(s: Session, phase: PhaseId, opts: { includeImage: boolean }): ContentBlock[] {
+function phaseParts(s: Session, phase: PhaseId, opts: { includeImage: boolean }): Part[] {
   const cfg = PHASE_BY_ID[phase]
-  const out: ContentBlock[] = []
+  const out: Part[] = []
   const transcript = transcriptFor(s, phase)
   const pad = phase === 1 ? s.scratchpads['1'] : phase === 2 ? s.scratchpads['2'] : ''
   const checkIns = s.checkIns.filter((c) => c.phase === phase)
   const spent = s.spent[phase]
+  const snap = s.snapshots.find((x) => x.phase === phase)
+  const imageName = `phase-${phase}.png`
+  const hasImage = Boolean(cfg.canvas && snap?.png && opts.includeImage)
   const lines = [
-    `## Phase ${phase}: ${cfg.name} (allotted ${cfg.minutes} min, used ${Math.round(spent / 60 * 10) / 10} min)`,
+    `## Phase ${phase}: ${cfg.name} (allotted ${cfg.minutes} min, used ${Math.round((spent / 60) * 10) / 10} min)`,
     `Rubric: ${cfg.rubric.join(' | ')}`,
     `### Spoken transcript\n${transcript || '(no transcript)'}`,
   ]
@@ -52,36 +68,41 @@ function phaseBlocks(s: Session, phase: PhaseId, opts: { includeImage: boolean }
         checkIns.map((c) => `Q: ${c.questions.join(' / ')}\n(notes: ${c.observations.join('; ') || 'none'})`).join('\n'),
     )
   }
-  const snap = s.snapshots.find((x) => x.phase === phase)
   if (cfg.canvas) {
-    lines.push(`### Whiteboard (end of phase)\n${snap ? sceneSummaryToText(snap.sceneSummary) : '(no snapshot captured)'}`)
+    lines.push(
+      `### Whiteboard (end of phase)${hasImage ? ` — image: ${imageName}` : ''}\n${snap ? sceneSummaryToText(snap.sceneSummary) : '(no snapshot captured)'}`,
+    )
   }
-  out.push({ type: 'text', text: lines.join('\n') })
-  if (cfg.canvas && snap?.png && opts.includeImage) {
-    out.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: stripDataUrl(snap.png) } })
-  }
+  out.push({ kind: 'text', text: lines.join('\n') })
+  if (hasImage && snap) out.push({ kind: 'image', name: imageName, dataUrl: snap.png })
   return out
 }
 
-export function buildEvaluationContent(s: Session): ContentBlock[] {
-  const blocks: ContentBlock[] = [{ type: 'text', text: problemBlock(s) }]
-  for (const p of PHASES) blocks.push(...phaseBlocks(s, p.id, { includeImage: true }))
-  blocks.push({
-    type: 'text',
-    text: 'Evaluate the full interview now. Call submit_evaluation with exactly 5 phase entries (phase 1..5).',
-  })
-  return blocks
+export function buildEvaluationParts(s: Session): Part[] {
+  const parts: Part[] = [{ kind: 'text', text: problemText(s) }]
+  for (const p of PHASES) parts.push(...phaseParts(s, p.id, { includeImage: true }))
+  parts.push({ kind: 'text', text: 'Evaluate the full interview now, with exactly 5 phase entries (phase 1..5).' })
+  return parts
 }
 
-export function buildCheckInContent(s: Session): ContentBlock[] {
+export function buildCheckInParts(s: Session): Part[] {
   const phase = PHASES[s.phaseIndex]
-  const blocks: ContentBlock[] = [
-    { type: 'text', text: problemBlock(s) },
-    { type: 'text', text: `The candidate is currently in phase ${phase.id} (${phase.name}). Goal: ${phase.goal}` },
+  return [
+    { kind: 'text', text: problemText(s) },
+    { kind: 'text', text: `The candidate is currently in phase ${phase.id} (${phase.name}). Goal: ${phase.goal}` },
+    ...phaseParts(s, phase.id, { includeImage: false }),
   ]
-  blocks.push(...phaseBlocks(s, phase.id, { includeImage: false }))
-  return blocks
 }
+
+export const toBlocks = (parts: Part[]): ContentBlock[] =>
+  parts.map((p) =>
+    p.kind === 'text'
+      ? { type: 'text', text: p.text }
+      : { type: 'image', source: { type: 'base64', media_type: 'image/png', data: stripDataUrl(p.dataUrl) } },
+  )
+
+export const buildEvaluationContent = (s: Session) => toBlocks(buildEvaluationParts(s))
+export const buildCheckInContent = (s: Session) => toBlocks(buildCheckInParts(s))
 
 interface ToolDef {
   name: string
@@ -89,14 +110,9 @@ interface ToolDef {
   input_schema: unknown
 }
 
-async function callTool(opts: {
-  settings: Settings
-  system: string
-  content: ContentBlock[]
-  tool: ToolDef
-  maxTokens: number
-  signal?: AbortSignal
-}): Promise<unknown> {
+// ---------------- Anthropic provider ----------------
+
+async function callAnthropic(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; maxTokens: number; signal?: AbortSignal }): Promise<unknown> {
   const { settings } = opts
   if (!settings.anthropicKey) throw new Error('Add your Anthropic API key in Settings first.')
   const res = await fetch('/api/anthropic/v1/messages', {
@@ -114,7 +130,7 @@ async function callTool(opts: {
       system: opts.system,
       tools: [opts.tool],
       tool_choice: { type: 'tool', name: opts.tool.name },
-      messages: [{ role: 'user', content: opts.content }],
+      messages: [{ role: 'user', content: toBlocks(opts.parts) }],
     }),
   })
   const body = await res.json().catch(() => null)
@@ -128,11 +144,73 @@ async function callTool(opts: {
   return block.input
 }
 
+// ---------------- Cursor SDK provider (via the local dev-server route) ----------------
+
+/** Pull a JSON object out of a model reply even if it is wrapped in prose or ``` fences. */
+export function extractJson(text: string): unknown {
+  const t = text.trim()
+  const candidates = [t]
+  const fenced = t.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  if (fenced) candidates.push(fenced[1].trim())
+  const first = t.indexOf('{')
+  const last = t.lastIndexOf('}')
+  if (first >= 0 && last > first) candidates.push(t.slice(first, last + 1))
+  for (const c of candidates) {
+    try {
+      const v = JSON.parse(c)
+      if (v && typeof v === 'object') return v
+    } catch {
+      /* try next */
+    }
+  }
+  throw new Error('The Cursor agent did not return valid JSON.')
+}
+
+async function callCursor(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; signal?: AbortSignal }): Promise<unknown> {
+  const { settings } = opts
+  const attempt = async (extra?: string) => {
+    const res = await fetch('/api/dev/cursor', {
+      method: 'POST',
+      signal: opts.signal,
+      headers: { 'content-type': 'application/json', 'x-cursor-api-key': settings.cursorKey },
+      body: JSON.stringify({
+        model: settings.cursorModel,
+        system: opts.system,
+        schema: opts.tool.input_schema,
+        extra,
+        parts: opts.parts.map((p) => (p.kind === 'text' ? p : { kind: 'image', name: p.name, data: stripDataUrl(p.dataUrl) })),
+      }),
+    })
+    const body = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(body?.error ?? `Cursor route failed (HTTP ${res.status})`)
+    return String(body?.text ?? '')
+  }
+  const first = await attempt()
+  try {
+    return extractJson(first)
+  } catch {
+    const second = await attempt('Your previous reply was not valid JSON. Reply again with ONLY the JSON object, no prose and no code fences.')
+    return extractJson(second)
+  }
+}
+
+async function callStructured(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; maxTokens: number; signal?: AbortSignal }) {
+  switch (opts.settings.provider) {
+    case 'anthropic':
+      return callAnthropic(opts)
+    case 'cursor':
+      if (!opts.settings.cursorKey) throw new Error('Add your Cursor API key in Settings first (Dashboard → Integrations).')
+      return callCursor(opts)
+    default:
+      throw new Error('Manual judging is selected: export the judge bundle and evaluate it in a Cursor chat.')
+  }
+}
+
 export async function evaluateInterview(s: Session, settings: Settings, signal?: AbortSignal): Promise<Evaluation> {
-  const input = await callTool({
+  const input = await callStructured({
     settings,
     system: JUDGE_SYSTEM_PROMPT,
-    content: buildEvaluationContent(s),
+    parts: buildEvaluationParts(s),
     tool: EVALUATION_TOOL,
     maxTokens: 12000,
     signal,
@@ -145,10 +223,10 @@ export async function requestCheckIn(
   settings: Settings,
   signal?: AbortSignal,
 ): Promise<{ questions: string[]; observations: string[] }> {
-  const input = (await callTool({
+  const input = (await callStructured({
     settings,
     system: INTERVIEWER_SYSTEM_PROMPT,
-    content: buildCheckInContent(s),
+    parts: buildCheckInParts(s),
     tool: FOLLOWUP_TOOL,
     maxTokens: 600,
     signal,

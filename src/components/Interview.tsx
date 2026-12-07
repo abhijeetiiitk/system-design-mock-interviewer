@@ -2,7 +2,7 @@ import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type Dispatch } from 'react'
 import { PHASES } from '../data/phases'
 import { useMicStream, useTranscriber } from '../hooks/useTranscriber'
-import { requestCheckIn } from '../lib/ai'
+import { aiConfigured, requestCheckIn } from '../lib/ai'
 import { LEVEL_LABEL } from '../lib/prompts'
 import { captureSnapshot } from '../lib/snapshot'
 import { formatClock, uid, type Action } from '../state/session'
@@ -135,13 +135,13 @@ export function Interview({ session, dispatch, settings, onSettings }: { session
   }, [dispatch, settings])
 
   useEffect(() => {
-    if (!settings.activeInterviewer || !settings.anthropicKey || timer.status !== 'running' || timer.grace !== null) return
+    if (!settings.activeInterviewer || !aiConfigured(settings) || timer.status !== 'running' || timer.grace !== null) return
     if (requested.current.has(phase.id) || session.checkIns.some((c) => c.phase === phase.id)) return
     if (timer.remaining <= phase.minutes * 30 && timer.remaining > 10) {
       requested.current.add(phase.id)
       void askCheckIn()
     }
-  }, [timer, phase, settings.activeInterviewer, settings.anthropicKey, session.checkIns, askCheckIn])
+  }, [timer, phase, settings, session.checkIns, askCheckIn])
 
   // ---- resizable split ----
   const startDrag = (e: React.PointerEvent) => {
@@ -262,7 +262,7 @@ export function Interview({ session, dispatch, settings, onSettings }: { session
             onToggleMute={() => setMuted((m) => !m)}
             onPtt={setPttHeld}
           />
-          <InterviewerPanel checkIns={session.checkIns} phase={phase.id} loading={ciLoading} error={ciError} auto={settings.activeInterviewer} onAsk={() => void askCheckIn()} />
+          <InterviewerPanel checkIns={session.checkIns} phase={phase.id} loading={ciLoading} error={ciError} auto={settings.activeInterviewer && aiConfigured(settings)} available={aiConfigured(settings)} onAsk={() => void askCheckIn()} />
           <TranscriptPanel
             segments={session.transcript}
             currentPhase={phase.id}

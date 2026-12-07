@@ -4,10 +4,10 @@ import { Interview } from './components/Interview'
 import { Results } from './components/Results'
 import { SettingsModal } from './components/SettingsModal'
 import { Setup } from './components/Setup'
-import { evaluateInterview } from './lib/ai'
+import { evaluateInterview, judgeReady } from './lib/ai'
 import { clearSession, loadSession, loadSettings, saveSession, saveSettings } from './lib/storage'
 import { createSession, reducer } from './state/session'
-import type { Session, Settings } from './types'
+import type { Evaluation, Session, Settings } from './types'
 
 export default function App() {
   const [session, dispatch] = useReducer(reducer, null)
@@ -65,8 +65,9 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (settings.provider === 'manual') return
     if (session?.finishedAt && !session.evaluation && !session.evaluationError && !inFlight.current) void runEval()
-  }, [session?.finishedAt, session?.evaluation, session?.evaluationError, runEval])
+  }, [session?.finishedAt, session?.evaluation, session?.evaluationError, settings.provider, runEval])
 
   const reset = async () => {
     await clearSession()
@@ -85,7 +86,7 @@ export default function App() {
       <div className="h-full overflow-auto">
         <Setup
           saved={saved}
-          hasKey={!!settings.anthropicKey}
+          hasKey={judgeReady(settings)}
           onSettings={() => setShowSettings(true)}
           onResume={() => saved && dispatch({ type: 'load', session: saved })}
           onDiscard={() => void reset()}
@@ -98,6 +99,8 @@ export default function App() {
       <Results
         session={session}
         evaluating={evaluating}
+        provider={settings.provider}
+        onEvaluation={(evaluation: Evaluation) => dispatch({ type: 'setEvaluation', evaluation })}
         onRetry={() => {
           dispatch({ type: 'setEvaluationError', error: null })
           void runEval()
@@ -109,7 +112,7 @@ export default function App() {
   } else if (session.timer.status === 'idle' && session.phaseIndex === 0 && Object.values(session.spent).every((v) => v === 0)) {
     screen = (
       <div className="h-full overflow-auto">
-        <Briefing session={session} hasKey={!!settings.anthropicKey} onSettings={() => setShowSettings(true)} onBack={() => void reset()} onStart={() => dispatch({ type: 'start' })} />
+        <Briefing session={session} provider={settings.provider} hasKey={judgeReady(settings)} onSettings={() => setShowSettings(true)} onBack={() => void reset()} onStart={() => dispatch({ type: 'start' })} />
       </div>
     )
   } else {

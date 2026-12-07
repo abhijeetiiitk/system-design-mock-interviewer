@@ -6,7 +6,8 @@ import { LEVEL_LABEL } from '../lib/prompts'
 import { buildMarkdownReport, download, downloadDataUrl, slug } from '../lib/report'
 import { sceneSummaryToText } from '../lib/scene'
 import { formatClock, transcriptFor } from '../state/session'
-import type { PhaseEvaluation, Session } from '../types'
+import type { Evaluation, PhaseEvaluation, Provider, Session } from '../types'
+import { ManualJudge } from './ManualJudge'
 import { Badge, Button, Card, Spinner } from './ui'
 
 const TONE: Record<number, string> = { 1: 'bg-red-500', 2: 'bg-orange-500', 3: 'bg-lime-500', 4: 'bg-emerald-500' }
@@ -107,15 +108,19 @@ function PhaseDetail({ p, session }: { p: PhaseEvaluation; session: Session }) {
 export function Results({
   session,
   evaluating,
+  provider,
   onRetry,
   onNew,
   onSettings,
+  onEvaluation,
 }: {
   session: Session
   evaluating: boolean
+  provider: Provider
   onRetry: () => void
   onNew: () => void
   onSettings: () => void
+  onEvaluation: (e: Evaluation) => void
 }) {
   const [tab, setTab] = useState<Tab>('overview')
   const [printAll, setPrintAll] = useState(false)
@@ -145,9 +150,11 @@ export function Results({
             <Button onClick={exportPdf}>⬇ PDF</Button>
           </>
         )}
-        <Button onClick={onRetry} disabled={evaluating}>
-          ↻ Re-run judge
-        </Button>
+        {provider !== 'manual' && (
+          <Button onClick={onRetry} disabled={evaluating}>
+            ↻ Re-run judge
+          </Button>
+        )}
         <Button variant="primary" onClick={onNew}>
           New interview
         </Button>
@@ -159,13 +166,15 @@ export function Results({
     return (
       <div className="flex h-full flex-col">
         {header}
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+        <div className="flex flex-1 flex-col items-center gap-4 overflow-auto p-8 text-center [&>*:first-child]:mt-auto [&>*:last-child]:mb-auto">
           {evaluating ? (
             <>
               <Spinner className="!h-8 !w-8" />
               <div className="text-lg font-medium">The bar-raiser is reviewing your interview…</div>
               <div className="max-w-md text-sm text-slate-400">Reading 5 transcripts, your scratchpads and 3 whiteboard snapshots. This usually takes 30–90 seconds.</div>
             </>
+          ) : provider === 'manual' ? (
+            <ManualJudge session={session} onEvaluation={onEvaluation} />
           ) : (
             <>
               <div className="text-lg font-medium">Evaluation not available</div>
@@ -176,7 +185,8 @@ export function Results({
                   Try again
                 </Button>
               </div>
-              <div className="text-xs text-slate-500">Your transcripts and diagrams are saved; nothing is lost.</div>
+              <div className="text-xs text-slate-500">Your transcripts and diagrams are saved; nothing is lost. Or judge it in a Cursor chat instead:</div>
+              <ManualJudge session={session} onEvaluation={onEvaluation} />
             </>
           )}
         </div>

@@ -13,13 +13,13 @@ interface Palette {
 
 const PALETTE: Palette[] = [
   { label: 'Client', shape: 'rectangle', bg: '#a5d8ff', w: 130, h: 60 },
-  { label: 'CDN', shape: 'ellipse', bg: '#d0bfff', w: 120, h: 70 },
-  { label: 'Load Balancer', shape: 'diamond', bg: '#ffec99', w: 170, h: 90 },
+  { label: 'CDN', shape: 'ellipse', bg: '#d0bfff', w: 140, h: 80 },
+  { label: 'Load Balancer', shape: 'diamond', bg: '#ffec99', w: 220, h: 110 },
   { label: 'API Gateway', shape: 'rectangle', bg: '#b2f2bb', w: 150, h: 60 },
   { label: 'Service', shape: 'rectangle', bg: '#b2f2bb', w: 140, h: 60 },
-  { label: 'Database', shape: 'ellipse', bg: '#ffc9c9', w: 130, h: 80 },
-  { label: 'Cache', shape: 'ellipse', bg: '#ffd8a8', w: 120, h: 70 },
-  { label: 'Queue / Stream', shape: 'rectangle', bg: '#fcc2d7', w: 170, h: 60 },
+  { label: 'Database', shape: 'ellipse', bg: '#ffc9c9', w: 170, h: 90 },
+  { label: 'Cache', shape: 'ellipse', bg: '#ffd8a8', w: 140, h: 80 },
+  { label: 'Queue / Stream', shape: 'rectangle', bg: '#fcc2d7', w: 190, h: 60 },
   { label: 'Blob Storage', shape: 'rectangle', bg: '#e9ecef', w: 150, h: 60 },
   { label: 'Worker', shape: 'rectangle', bg: '#99e9f2', w: 120, h: 60 },
 ]

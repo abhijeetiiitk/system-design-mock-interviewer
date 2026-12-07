@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import type { ProxyOptions } from 'vite'
+import { devApi } from './server/devApi'
 
 /**
  * Local-first "zero backend" setup: the browser talks to same-origin /api/* paths and the
@@ -31,7 +32,7 @@ const proxy = {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), devApi()],
   server: { port: 5173, proxy },
   preview: { port: 4173, proxy },
   test: { environment: 'node', include: ['src/**/*.test.ts'] },

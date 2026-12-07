@@ -123,7 +123,13 @@ export interface Evaluation {
   phases: PhaseEvaluation[]
 }
 
+export type Provider = 'manual' | 'cursor' | 'anthropic'
+
 export interface Settings {
+  /** How the interviewer check-ins and the final judge are produced. */
+  provider: Provider
+  cursorKey: string
+  cursorModel: string
   anthropicKey: string
   openaiKey: string
   model: string

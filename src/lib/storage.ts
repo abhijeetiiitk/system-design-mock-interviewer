@@ -5,6 +5,9 @@ const SESSION_KEY = 'sdmi.session.v1'
 const SETTINGS_KEY = 'sdmi.settings.v1'
 
 export const DEFAULT_SETTINGS: Settings = {
+  provider: 'manual',
+  cursorKey: '',
+  cursorModel: 'composer-2.5',
   anthropicKey: '',
   openaiKey: '',
   model: 'claude-sonnet-4-6',
