@@ -171,7 +171,7 @@ export function Results({
             <>
               <Spinner className="!h-8 !w-8" />
               <div className="text-lg font-medium">The bar-raiser is reviewing your interview…</div>
-              <div className="max-w-md text-sm text-slate-400">Reading 5 transcripts, your scratchpads and 3 whiteboard snapshots. This usually takes 30–90 seconds.</div>
+              <div className="max-w-md text-sm text-slate-400">Reading 5 transcripts, your scratchpads and 3 whiteboard snapshots. This takes 30–90 seconds with an API, and a few minutes through the Cursor CLI.</div>
             </>
           ) : provider === 'manual' ? (
             <ManualJudge session={session} onEvaluation={onEvaluation} />

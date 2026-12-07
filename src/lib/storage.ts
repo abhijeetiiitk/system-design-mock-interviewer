@@ -6,6 +6,7 @@ const SETTINGS_KEY = 'sdmi.settings.v1'
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: 'manual',
+  cliModel: 'auto',
   cursorKey: '',
   cursorModel: 'composer-2.5',
   anthropicKey: '',

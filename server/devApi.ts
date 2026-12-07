@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Plugin } from 'vite'
 
@@ -56,25 +58,89 @@ function isLocal(req: IncomingMessage): boolean {
   return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)
 }
 
+
+type ImagePart = Extract<WirePart, { kind: 'image' }>
+
+function buildPrompt(r: CursorReq, images: ImagePart[], where: string): string {
+  return [
+    r.system,
+    '',
+    'IMPORTANT: Do not edit, create or delete any files and do not run commands. Reply with ONLY a single JSON object, with no prose and no code fences, that conforms to this JSON Schema:',
+    JSON.stringify(r.schema),
+    images.length ? `\nThe whiteboard images ${where}: ${images.map((i) => i.name).join(', ')}.` : '',
+    '',
+    ...r.parts.map((p) => (p.kind === 'text' ? p.text : `[image: ${p.name}]`)),
+    r.extra ? `\n${r.extra}` : '',
+  ].join('\n')
+}
+
+function agentBinary(): string | null {
+  const candidates = [process.env.CURSOR_AGENT_BIN, path.join(homedir(), '.local', 'bin', 'agent'), path.join(homedir(), '.local', 'bin', 'cursor-agent')]
+  return candidates.find((c): c is string => !!c && existsSync(c)) ?? null
+}
+
+/** Run a command without a shell (no injection), with a hard timeout. */
+function exec(bin: string, args: string[], cwd: string, timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    // The CLI must use the interactive login, never a stray API key from this process's environment.
+    const env = { ...process.env }
+    delete env.CURSOR_API_KEY
+    delete env.GROK_BUILD_API_KEY
+    const child = spawn(bin, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM')
+      reject(new Error(`cursor-agent timed out after ${Math.round(timeoutMs / 1000)} s`))
+    }, timeoutMs)
+    child.stdout.on('data', (d) => (stdout += d))
+    child.stderr.on('data', (d) => (stderr += d))
+    child.on('error', (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code, stdout, stderr })
+    })
+  })
+}
+
+/**
+ * Run the judge through the locally installed, interactively logged-in Cursor CLI (`agent login`).
+ * Read-only `--mode ask` in an empty scratch workspace; the task is passed as a file so large
+ * transcripts never hit argv limits.
+ */
+async function runCursorCli(r: CursorReq): Promise<string> {
+  const bin = agentBinary()
+  if (!bin) throw new Error('Cursor CLI not found. Install it (curl https://cursor.com/install -fsS | bash) and run `agent login`.')
+  const cwd = await mkdtemp(path.join(tmpdir(), 'sdmi-cli-'))
+  const images = r.parts.filter((p): p is ImagePart => p.kind === 'image')
+  try {
+    for (const img of images) if (FILE_RE.test(img.name)) await writeFile(path.join(cwd, img.name), Buffer.from(img.data, 'base64'))
+    await writeFile(path.join(cwd, 'TASK.md'), buildPrompt(r, images, 'are saved in this folder (open and inspect each one)'))
+    const model = /^[A-Za-z0-9._\-[\],=]{1,80}$/.test(r.model ?? '') ? (r.model as string) : 'auto'
+    const prompt = 'Read TASK.md in your workspace and follow it exactly. Open every image file it mentions. Reply with ONLY the JSON object it asks for.'
+    const out = await exec(bin, ['-p', '--mode', 'ask', '--trust', '--workspace', cwd, '--model', model, '--output-format', 'text', prompt], cwd, 12 * 60 * 1000)
+    const tail = (out.stderr || out.stdout).trim().split('\n').slice(-4).join(' ').slice(0, 400)
+    if (/not logged in|login required|unauthenticated/i.test(out.stderr + out.stdout)) throw new Error('Cursor CLI is not logged in. Run `agent login` in a terminal (on the VPN).')
+    if (out.code !== 0 || !out.stdout.trim()) throw new Error(`cursor-agent failed (exit ${out.code}): ${tail}`)
+    return out.stdout
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+}
+
 async function runCursor(apiKey: string, r: CursorReq): Promise<string> {
   const { Agent } = await import('@cursor/sdk')
   // An empty scratch directory keeps the agent away from any real project files.
   const cwd = await mkdtemp(path.join(tmpdir(), 'sdmi-cursor-'))
-  const images = r.parts.filter((p): p is Extract<WirePart, { kind: 'image' }> => p.kind === 'image')
+  const images = r.parts.filter((p): p is ImagePart => p.kind === 'image')
   try {
     for (const img of images) {
       if (FILE_RE.test(img.name)) await writeFile(path.join(cwd, img.name), Buffer.from(img.data, 'base64'))
     }
-    const text = [
-      r.system,
-      '',
-      'IMPORTANT: Do not edit, create or delete any files and do not run commands. Reply with ONLY a single JSON object, with no prose and no code fences, that conforms to this JSON Schema:',
-      JSON.stringify(r.schema),
-      images.length ? `\nThe whiteboard images are attached to this message and also saved in your working directory as: ${images.map((i) => i.name).join(', ')}.` : '',
-      '',
-      ...r.parts.map((p) => (p.kind === 'text' ? p.text : `[image: ${p.name}]`)),
-      r.extra ? `\n${r.extra}` : '',
-    ].join('\n')
+    const text = buildPrompt(r, images, 'are attached to this message and also saved in your working directory as')
 
     const agent = await Agent.create({
       apiKey,
@@ -108,6 +174,20 @@ export function devApi(): Plugin {
         const body = JSON.parse(await readBody(req)) as CursorReq
         if (!body?.system || !Array.isArray(body.parts)) return send(res, 400, { error: 'Bad request' })
         return send(res, 200, { text: await runCursor(apiKey, body) })
+      }
+
+      // ---- Cursor CLI (interactive login, no API key) ----
+      if (req.method === 'POST' && url.pathname === '/api/dev/cursor-cli') {
+        const body = JSON.parse(await readBody(req)) as CursorReq
+        if (!body?.system || !Array.isArray(body.parts)) return send(res, 400, { error: 'Bad request' })
+        return send(res, 200, { text: await runCursorCli(body) })
+      }
+      if (req.method === 'GET' && url.pathname === '/api/dev/cursor-cli/status') {
+        const bin = agentBinary()
+        if (!bin) return send(res, 200, { installed: false, loggedIn: false, detail: 'Cursor CLI not installed' })
+        const out = await exec(bin, ['status'], tmpdir(), 30_000)
+        const detail = (out.stdout || out.stderr).replace(/\u001b\[[0-9;]*m/g, '').trim().split('\n').slice(0, 3).join(' | ')
+        return send(res, 200, { installed: true, loggedIn: /logged in as/i.test(detail) && !/not logged in/i.test(detail), detail })
       }
 
       // ---- judge bundle: write ----

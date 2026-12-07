@@ -70,6 +70,12 @@ export function Briefing({ session, provider, hasKey, onStart, onBack, onSetting
           <Button onClick={onSettings}>Change</Button>
         </div>
       )}
+      {provider === 'cursor-cli' && (
+        <div className="mt-4 flex items-center justify-between rounded-lg border border-line bg-panel p-3 text-sm text-slate-400">
+          Judging: Cursor CLI (your Cursor login). Expect 1–5 minutes at the end; live check-ins are off.
+          <Button onClick={onSettings}>Change</Button>
+        </div>
+      )}
       {!hasKey && (
         <div className="mt-4 flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200">
           No API key set for the selected judge: you can still run the interview, but you will need one (or the manual route) afterwards.

@@ -21,14 +21,17 @@ export type ContentBlock =
 
 export const stripDataUrl = (d: string) => d.replace(/^data:image\/png;base64,/, '')
 
-/** True when a live model call is possible (excludes the manual "judge in Cursor chat" provider). */
+/**
+ * True when LIVE interviewer check-ins are possible. The Cursor CLI provider is judge-only: each CLI
+ * call has a long fixed latency on corporate networks, which is too slow for mid-phase questions.
+ */
 export function aiConfigured(s: Settings): boolean {
   return (s.provider === 'anthropic' && !!s.anthropicKey) || (s.provider === 'cursor' && !!s.cursorKey)
 }
 
 /** True when the user has everything they need for the chosen judging route. */
 export function judgeReady(s: Settings): boolean {
-  return s.provider === 'manual' || aiConfigured(s)
+  return s.provider === 'manual' || s.provider === 'cursor-cli' || aiConfigured(s)
 }
 
 function problemText(s: Session): string {
@@ -166,15 +169,15 @@ export function extractJson(text: string): unknown {
   throw new Error('The Cursor agent did not return valid JSON.')
 }
 
-async function callCursor(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; signal?: AbortSignal }): Promise<unknown> {
+async function callCursor(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; signal?: AbortSignal }, via: 'sdk' | 'cli'): Promise<unknown> {
   const { settings } = opts
   const attempt = async (extra?: string) => {
-    const res = await fetch('/api/dev/cursor', {
+    const res = await fetch(via === 'cli' ? '/api/dev/cursor-cli' : '/api/dev/cursor', {
       method: 'POST',
       signal: opts.signal,
       headers: { 'content-type': 'application/json', 'x-cursor-api-key': settings.cursorKey },
       body: JSON.stringify({
-        model: settings.cursorModel,
+        model: via === 'cli' ? settings.cliModel : settings.cursorModel,
         system: opts.system,
         schema: opts.tool.input_schema,
         extra,
@@ -200,7 +203,9 @@ async function callStructured(opts: { settings: Settings; system: string; parts:
       return callAnthropic(opts)
     case 'cursor':
       if (!opts.settings.cursorKey) throw new Error('Add your Cursor API key in Settings first (Dashboard → Integrations).')
-      return callCursor(opts)
+      return callCursor(opts, 'sdk')
+    case 'cursor-cli':
+      return callCursor(opts, 'cli')
     default:
       throw new Error('Manual judging is selected: export the judge bundle and evaluate it in a Cursor chat.')
   }

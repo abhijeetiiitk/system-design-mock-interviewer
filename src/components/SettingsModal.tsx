@@ -6,6 +6,7 @@ const MODELS = ['claude-sonnet-4-6', 'claude-opus-4-6']
 
 const PROVIDERS: { id: Provider; title: string; desc: string }[] = [
   { id: 'manual', title: 'Manual: judge in a Cursor chat', desc: 'No API key. At the end you save a judge bundle (prompt + whiteboard PNGs) into this project and ask a Cursor chat agent to evaluate it. Live interviewer check-ins are off.' },
+  { id: 'cursor-cli', title: 'Cursor CLI (automatic, uses your Cursor login)', desc: 'Runs the logged-in `agent` CLI (read-only ask mode) on the saved bundle: no API key, works with SSO/VPN licences. Judge only; each call takes a minute or more, so live check-ins are off.' },
   { id: 'cursor', title: 'Cursor SDK (automatic)', desc: 'Uses your Cursor API key through the local dev server. Check-ins and the judge run automatically.' },
   { id: 'anthropic', title: 'Anthropic API (automatic)', desc: 'Direct Claude calls with tool-use structured output. Needs an Anthropic API key.' },
 ]
@@ -13,6 +14,16 @@ const PROVIDERS: { id: Provider; title: string; desc: string }[] = [
 export function SettingsModal({ settings, onSave, onClose }: { settings: Settings; onSave: (s: Settings) => void; onClose: () => void }) {
   const [s, setS] = useState(settings)
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS((p) => ({ ...p, [k]: v }))
+  const [cli, setCli] = useState<string | null>(null)
+  const checkCli = async () => {
+    setCli('Checking…')
+    try {
+      const r = await (await fetch('/api/dev/cursor-cli/status')).json()
+      setCli(r.installed ? (r.loggedIn ? `✓ ${r.detail}` : `Not logged in. Run \`agent login\` in a terminal (VPN on). ${r.detail}`) : 'Cursor CLI not installed (curl https://cursor.com/install -fsS | bash).')
+    } catch {
+      setCli('Could not reach the dev server.')
+    }
+  }
   const field = 'w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-accent'
 
   return (
@@ -31,6 +42,21 @@ export function SettingsModal({ settings, onSave, onClose }: { settings: Setting
               </label>
             ))}
           </div>
+
+          {s.provider === 'cursor-cli' && (
+            <div className="mt-3 space-y-3">
+              <label className="block">
+                <span className="mb-1 block text-slate-400">CLI model (see `agent --list-models`)</span>
+                <input className={field} value={s.cliModel} onChange={(e) => set('cliModel', e.target.value)} />
+                <span className="mt-1 block text-xs text-slate-500">`auto` lets Cursor route. For the strictest judging try e.g. `claude-sonnet-5-thinking-high`.</span>
+              </label>
+              <div className="flex items-center gap-3">
+                <Button onClick={() => void checkCli()}>Check CLI login</Button>
+                {cli && <span className="text-xs text-slate-400">{cli}</span>}
+              </div>
+              <p className="text-xs text-slate-500">If calls fail with &quot;ALPN protocol failed to negotiate&quot; on a corporate network, set <code>network.useHttp1ForAgent</code> to <code>true</code> in <code>~/.cursor/cli-config.json</code>.</p>
+            </div>
+          )}
 
           {s.provider === 'cursor' && (
             <div className="mt-3 space-y-3">

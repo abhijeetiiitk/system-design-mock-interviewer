@@ -123,11 +123,13 @@ export interface Evaluation {
   phases: PhaseEvaluation[]
 }
 
-export type Provider = 'manual' | 'cursor' | 'anthropic'
+export type Provider = 'manual' | 'cursor-cli' | 'cursor' | 'anthropic'
 
 export interface Settings {
   /** How the interviewer check-ins and the final judge are produced. */
   provider: Provider
+  /** Model for the logged-in Cursor CLI provider (`agent --list-models`). */
+  cliModel: string
   cursorKey: string
   cursorModel: string
   anthropicKey: string

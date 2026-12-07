@@ -31,6 +31,11 @@ describe('provider gating', () => {
     expect(judgeReady(DEFAULT_SETTINGS)).toBe(true)
     expect(aiConfigured(DEFAULT_SETTINGS)).toBe(false)
   })
+  it('cursor-cli needs no key for the judge but never enables live check-ins', () => {
+    const cli = { ...DEFAULT_SETTINGS, provider: 'cursor-cli' as const }
+    expect(judgeReady(cli)).toBe(true)
+    expect(aiConfigured(cli)).toBe(false)
+  })
   it('cursor / anthropic need their own key', () => {
     expect(aiConfigured({ ...DEFAULT_SETTINGS, provider: 'cursor' })).toBe(false)
     expect(aiConfigured({ ...DEFAULT_SETTINGS, provider: 'cursor', cursorKey: 'k' })).toBe(true)
