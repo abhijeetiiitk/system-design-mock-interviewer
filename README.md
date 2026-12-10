@@ -10,6 +10,16 @@ A local-first, AI-assisted mock system design interview. You talk, write and dra
 - Scorecard dashboard, per-phase tabs, model answers, Markdown + PDF export
 - Everything persists in the browser (IndexedDB / localStorage); refresh and resume
 
+## One-command start (relay + app)
+
+```bash
+./scripts/start.sh            # prerequisites -> VPN check -> relay up -> relay health -> npm run dev -> app->relay check
+./scripts/start.sh --restart  # restart the relay first
+./scripts/start.sh --check    # checks only, don't start the app
+./scripts/start.sh --no-chat  # skip the real chat-completion probe
+```
+Overrides: `RELAY_DIR`, `RELAY_PORT`, `RELAY_MODEL`, `APP_PORT`, `IDENTITY_URL`. Also available as `npm run start:all`.
+
 ## Run it
 
 ```bash
