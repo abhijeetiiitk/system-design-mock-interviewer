@@ -26,7 +26,11 @@ export const stripDataUrl = (d: string) => d.replace(/^data:image\/png;base64,/,
  * call has a long fixed latency on corporate networks, which is too slow for mid-phase questions.
  */
 export function aiConfigured(s: Settings): boolean {
-  return (s.provider === 'anthropic' && !!s.anthropicKey) || (s.provider === 'cursor' && !!s.cursorKey)
+  return (
+    (s.provider === 'anthropic' && !!s.anthropicKey) ||
+    (s.provider === 'cursor' && !!s.cursorKey) ||
+    (s.provider === 'openai-compat' && !!s.compatBaseUrl.trim() && !!s.compatModel.trim())
+  )
 }
 
 /** True when the user has everything they need for the chosen judging route. */
@@ -197,6 +201,81 @@ async function callCursor(opts: { settings: Settings; system: string; parts: Par
   }
 }
 
+// ---------------- OpenAI-compatible provider (chat/completions via the local dev route) ----------------
+
+type OAContent = string | ({ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } })[]
+export interface OAMessage {
+  role: 'system' | 'user'
+  content: OAContent
+}
+
+export function buildOpenAIMessages(system: string, parts: Part[]): OAMessage[] {
+  return [
+    { role: 'system', content: system },
+    {
+      role: 'user',
+      content: parts.map((p) => (p.kind === 'text' ? { type: 'text' as const, text: p.text } : { type: 'image_url' as const, image_url: { url: p.dataUrl } })),
+    },
+  ]
+}
+
+/** Read a structured result from a chat.completions reply: forced tool call first, else JSON in the text. */
+export function parseOpenAIReply(body: unknown, toolName: string): unknown {
+  const choice = (body as { choices?: { message?: { content?: unknown; tool_calls?: { function?: { name?: string; arguments?: string } }[] }; finish_reason?: string }[] })?.choices?.[0]
+  if (!choice?.message) throw new Error('The endpoint returned no choices.')
+  const call = choice.message.tool_calls?.find((c) => c.function?.name === toolName) ?? choice.message.tool_calls?.[0]
+  if (call?.function?.arguments) return extractJson(call.function.arguments)
+  const c = choice.message.content
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.map((x: { text?: string }) => x?.text ?? '').join('') : ''
+  if (choice.finish_reason === 'length') throw new Error('The reply was cut off (max_tokens). Try again or use a larger model.')
+  return extractJson(text)
+}
+
+async function callOpenAICompat(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; maxTokens: number; signal?: AbortSignal }): Promise<unknown> {
+  const { settings, tool } = opts
+  if (!settings.compatBaseUrl.trim()) throw new Error('Set the OpenAI-compatible base URL in Settings.')
+  const post = async (body: unknown) => {
+    const res = await fetch('/api/dev/openai-compat', {
+      method: 'POST',
+      signal: opts.signal,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ baseUrl: settings.compatBaseUrl, apiKey: settings.compatKey, path: 'chat/completions', body }),
+    })
+    const text = await res.text()
+    let json: unknown = null
+    try {
+      json = JSON.parse(text)
+    } catch {
+      /* non-JSON error body */
+    }
+    if (!res.ok) {
+      const msg = (json as { error?: { message?: string } | string })?.error
+      throw new Error(`OpenAI-compatible endpoint error ${res.status}: ${typeof msg === 'string' ? msg : (msg?.message ?? text.slice(0, 200))}`)
+    }
+    return json
+  }
+  const base = { model: settings.compatModel, temperature: 0.2, max_tokens: opts.maxTokens }
+  try {
+    // Preferred: forced function call, which gives schema-shaped arguments.
+    const withTools = await post({
+      ...base,
+      messages: buildOpenAIMessages(opts.system, opts.parts),
+      tools: [{ type: 'function', function: { name: tool.name, description: tool.description, parameters: tool.input_schema } }],
+      tool_choice: { type: 'function', function: { name: tool.name } },
+    })
+    return parseOpenAIReply(withTools, tool.name)
+  } catch (first) {
+    if (opts.signal?.aborted) throw first
+    // Fallback for gateways without tool support: ask for bare JSON in the prompt.
+    const sys = `${opts.system}\n\nReply with ONLY one JSON object (no prose, no code fences) conforming to this JSON Schema:\n${JSON.stringify(tool.input_schema)}`
+    try {
+      return parseOpenAIReply(await post({ ...base, messages: buildOpenAIMessages(sys, opts.parts) }), tool.name)
+    } catch (second) {
+      throw new Error(`${(first as Error).message}${(second as Error).message === (first as Error).message ? '' : ` (JSON fallback also failed: ${(second as Error).message})`}`)
+    }
+  }
+}
+
 async function callStructured(opts: { settings: Settings; system: string; parts: Part[]; tool: ToolDef; maxTokens: number; signal?: AbortSignal }) {
   switch (opts.settings.provider) {
     case 'anthropic':
@@ -206,6 +285,8 @@ async function callStructured(opts: { settings: Settings; system: string; parts:
       return callCursor(opts, 'sdk')
     case 'cursor-cli':
       return callCursor(opts, 'cli')
+    case 'openai-compat':
+      return callOpenAICompat(opts)
     default:
       throw new Error('Manual judging is selected: export the judge bundle and evaluate it in a Cursor chat.')
   }

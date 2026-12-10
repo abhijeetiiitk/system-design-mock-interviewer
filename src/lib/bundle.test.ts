@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { PROBLEMS } from '../data/problems'
 import { createSession } from '../state/session'
-import { aiConfigured, extractJson, judgeReady, buildEvaluationParts } from './ai'
+import { aiConfigured, buildEvaluationParts, buildOpenAIMessages, extractJson, judgeReady, parseOpenAIReply } from './ai'
 import { buildJudgeMarkdown, bundleId, chatPrompt, parsePastedEvaluation } from './bundle'
 import { DEFAULT_SETTINGS } from './storage'
 
@@ -70,5 +70,33 @@ describe('parsePastedEvaluation', () => {
     expect(parsePastedEvaluation(JSON.stringify(evalJson)).phases).toHaveLength(5)
     expect(parsePastedEvaluation('```json\n' + JSON.stringify(evalJson) + '\n```').overall.score).toBe(3)
     expect(() => parsePastedEvaluation('hello')).toThrow()
+  })
+})
+
+describe('OpenAI-compatible provider', () => {
+  it('is configured with just a base URL and model (key optional)', () => {
+    expect(aiConfigured({ ...DEFAULT_SETTINGS, provider: 'openai-compat' })).toBe(true)
+    expect(aiConfigured({ ...DEFAULT_SETTINGS, provider: 'openai-compat', compatBaseUrl: '' })).toBe(false)
+  })
+
+  it('maps parts to chat messages with image_url data URLs', () => {
+    const msgs = buildOpenAIMessages('sys', [
+      { kind: 'text', text: 'hello' },
+      { kind: 'image', name: 'phase-3.png', dataUrl: 'data:image/png;base64,AAAA' },
+    ])
+    expect(msgs[0]).toEqual({ role: 'system', content: 'sys' })
+    expect(msgs[1].content).toEqual([
+      { type: 'text', text: 'hello' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } },
+    ])
+  })
+
+  it('reads a forced tool call, or falls back to JSON in the message text', () => {
+    const tool = { choices: [{ message: { tool_calls: [{ function: { name: 'ask_followups', arguments: '{"questions":["q"]}' } }] } }] }
+    expect(parseOpenAIReply(tool, 'ask_followups')).toEqual({ questions: ['q'] })
+    const text = { choices: [{ finish_reason: 'stop', message: { content: 'Here:\n```json\n{"a":1}\n```' } }] }
+    expect(parseOpenAIReply(text, 'x')).toEqual({ a: 1 })
+    expect(() => parseOpenAIReply({ choices: [] }, 'x')).toThrow(/no choices/)
+    expect(() => parseOpenAIReply({ choices: [{ finish_reason: 'length', message: { content: '{"a":' } }] }, 'x')).toThrow(/cut off/)
   })
 })

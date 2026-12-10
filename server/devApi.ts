@@ -190,6 +190,36 @@ export function devApi(): Plugin {
         return send(res, 200, { installed: true, loggedIn: /logged in as/i.test(detail) && !/not logged in/i.test(detail), detail })
       }
 
+      // ---- OpenAI-compatible endpoint (forwarded server-side so the browser needs no CORS) ----
+      if (req.method === 'POST' && url.pathname === '/api/dev/openai-compat') {
+        const b = JSON.parse(await readBody(req)) as { baseUrl: string; apiKey?: string; path: string; body?: unknown }
+        if (b.path !== 'chat/completions' && b.path !== 'models') return send(res, 400, { error: 'Unsupported path' })
+        let target: URL
+        try {
+          target = new URL(`${String(b.baseUrl).replace(/\/+$/, '')}/${b.path}`)
+          if (target.protocol !== 'http:' && target.protocol !== 'https:') throw new Error('protocol')
+        } catch {
+          return send(res, 400, { error: 'Invalid base URL (expected e.g. http://localhost:4141/v1)' })
+        }
+        const headers: Record<string, string> = { 'content-type': 'application/json' }
+        if (b.apiKey) headers.authorization = `Bearer ${b.apiKey}`
+        let upstream: Response
+        try {
+          upstream = await fetch(target, {
+            method: b.path === 'models' ? 'GET' : 'POST',
+            headers,
+            body: b.path === 'models' ? undefined : JSON.stringify(b.body ?? {}),
+            signal: AbortSignal.timeout(10 * 60 * 1000),
+          })
+        } catch (e) {
+          const cause = (e as { cause?: { code?: string } }).cause?.code
+          return send(res, 502, { error: `Cannot reach ${target.origin}${cause ? ` (${cause})` : ''}. Is the endpoint running?` })
+        }
+        res.statusCode = upstream.status
+        res.setHeader('content-type', upstream.headers.get('content-type') ?? 'application/json')
+        return res.end(await upstream.text())
+      }
+
       // ---- judge bundle: write ----
       if (req.method === 'POST' && url.pathname === '/api/dev/bundle') {
         const body = JSON.parse(await readBody(req)) as { id: string; files: { name: string; text?: string; base64?: string }[] }

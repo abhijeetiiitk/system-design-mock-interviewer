@@ -6,6 +6,7 @@ const MODELS = ['claude-sonnet-4-6', 'claude-opus-4-6']
 
 const PROVIDERS: { id: Provider; title: string; desc: string }[] = [
   { id: 'manual', title: 'Manual: judge in a Cursor chat', desc: 'No API key. At the end you save a judge bundle (prompt + whiteboard PNGs) into this project and ask a Cursor chat agent to evaluate it. Live interviewer check-ins are off.' },
+  { id: 'openai-compat', title: 'OpenAI-compatible endpoint (automatic)', desc: 'Any /v1/chat/completions server, e.g. a local relay at http://localhost:4141/v1. Uses a forced function call for structured output, with a plain-JSON fallback. Check-ins and the judge both run automatically.' },
   { id: 'cursor-cli', title: 'Cursor CLI (automatic, uses your Cursor login)', desc: 'Runs the logged-in `agent` CLI (read-only ask mode) on the saved bundle: no API key, works with SSO/VPN licences. Judge only; each call takes a minute or more, so live check-ins are off.' },
   { id: 'cursor', title: 'Cursor SDK (automatic)', desc: 'Uses your Cursor API key through the local dev server. Check-ins and the judge run automatically.' },
   { id: 'anthropic', title: 'Anthropic API (automatic)', desc: 'Direct Claude calls with tool-use structured output. Needs an Anthropic API key.' },
@@ -22,6 +23,25 @@ export function SettingsModal({ settings, onSave, onClose }: { settings: Setting
       setCli(r.installed ? (r.loggedIn ? `✓ ${r.detail}` : `Not logged in. Run \`agent login\` in a terminal (VPN on). ${r.detail}`) : 'Cursor CLI not installed (curl https://cursor.com/install -fsS | bash).')
     } catch {
       setCli('Could not reach the dev server.')
+    }
+  }
+  const [models, setModels] = useState<string[]>([])
+  const [modelsMsg, setModelsMsg] = useState<string | null>(null)
+  const loadModels = async () => {
+    setModelsMsg('Loading…')
+    try {
+      const res = await fetch('/api/dev/openai-compat', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ baseUrl: s.compatBaseUrl, apiKey: s.compatKey, path: 'models' }),
+      })
+      const j = await res.json()
+      if (!res.ok) throw new Error(j?.error?.message ?? j?.error ?? `HTTP ${res.status}`)
+      const ids: string[] = (j.data ?? []).map((m: { id: string }) => m.id)
+      setModels(ids)
+      setModelsMsg(`${ids.length} models found`)
+    } catch (e) {
+      setModelsMsg(String((e as Error).message ?? e))
     }
   }
   const field = 'w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm focus:border-accent'
@@ -42,6 +62,32 @@ export function SettingsModal({ settings, onSave, onClose }: { settings: Setting
               </label>
             ))}
           </div>
+
+          {s.provider === 'openai-compat' && (
+            <div className="mt-3 space-y-3">
+              <label className="block">
+                <span className="mb-1 block text-slate-400">Base URL</span>
+                <input className={field} value={s.compatBaseUrl} onChange={(e) => set('compatBaseUrl', e.target.value)} placeholder="http://localhost:4141/v1" />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-slate-400">API key (optional)</span>
+                <input className={field} type="password" autoComplete="off" value={s.compatKey} onChange={(e) => set('compatKey', e.target.value)} />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-slate-400">Model (must support vision for whiteboard images)</span>
+                <input className={field} list="compat-models" value={s.compatModel} onChange={(e) => set('compatModel', e.target.value)} />
+                <datalist id="compat-models">
+                  {models.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+              </label>
+              <div className="flex items-center gap-3">
+                <Button onClick={() => void loadModels()}>Load models</Button>
+                {modelsMsg && <span className="text-xs text-slate-400">{modelsMsg}</span>}
+              </div>
+            </div>
+          )}
 
           {s.provider === 'cursor-cli' && (
             <div className="mt-3 space-y-3">

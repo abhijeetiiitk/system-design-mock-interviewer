@@ -123,11 +123,15 @@ export interface Evaluation {
   phases: PhaseEvaluation[]
 }
 
-export type Provider = 'manual' | 'cursor-cli' | 'cursor' | 'anthropic'
+export type Provider = 'manual' | 'openai-compat' | 'cursor-cli' | 'cursor' | 'anthropic'
 
 export interface Settings {
   /** How the interviewer check-ins and the final judge are produced. */
   provider: Provider
+  /** OpenAI-compatible endpoint (e.g. a local relay): base URL ending in /v1, optional key, model id. */
+  compatBaseUrl: string
+  compatKey: string
+  compatModel: string
   /** Model for the logged-in Cursor CLI provider (`agent --list-models`). */
   cliModel: string
   cursorKey: string

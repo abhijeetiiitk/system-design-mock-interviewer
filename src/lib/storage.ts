@@ -6,6 +6,9 @@ const SETTINGS_KEY = 'sdmi.settings.v1'
 
 export const DEFAULT_SETTINGS: Settings = {
   provider: 'manual',
+  compatBaseUrl: 'http://localhost:4141/v1',
+  compatKey: '',
+  compatModel: 'gpt-6.1-sol',
   cliModel: 'auto',
   cursorKey: '',
   cursorModel: 'composer-2.5',
