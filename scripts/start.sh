@@ -43,7 +43,7 @@ warn() { printf '  %s!%s %s\n' "$Y" "$N" "$*"; }
 fail() { printf '  %s✘ %s%s\n' "$R" "$*" "$N" >&2; exit 1; }
 
 APP_PID=""
-cleanup() { [ -n "$APP_PID" ] && kill "$APP_PID" 2>/dev/null; }
+cleanup() { if [ -n "$APP_PID" ]; then pkill -P "$APP_PID" 2>/dev/null; kill "$APP_PID" 2>/dev/null; fi; }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
@@ -89,7 +89,9 @@ if [ "$(http_code "$RELAY_BASE/health" 2)" = "200" ]; then
   ok "relay already running on :$RELAY_PORT"
 else
   mkdir -p "$(dirname "$RELAY_LOG")"
-  (cd "$RELAY_DIR" && nohup "$RELAY_BIN" serve >>"$RELAY_LOG" 2>&1 &)
+  # exec + fully redirected fds: no lingering subshell holding our stdout (breaks `start.sh | tee`)
+  (cd "$RELAY_DIR" && exec nohup "$RELAY_BIN" serve >>"$RELAY_LOG" 2>&1 </dev/null) &
+  disown 2>/dev/null || true
   printf '  starting relay'
   for _ in $(seq 1 100); do
     [ "$(http_code "$RELAY_BASE/health" 1)" = "200" ] && break
@@ -133,7 +135,7 @@ APP_URL="http://localhost:${APP_PORT}"
 if [ "$(http_code "$APP_URL/" 2)" = "200" ]; then
   warn "something already serves $APP_URL - not starting another dev server"
 else
-  (cd "$APP_DIR" && npm run dev -- --port "$APP_PORT" --strictPort >"$APP_LOG" 2>&1) &
+  (cd "$APP_DIR" && exec npm run dev -- --port "$APP_PORT" --strictPort) >"$APP_LOG" 2>&1 </dev/null &
   APP_PID=$!
   printf '  starting dev server'
   for _ in $(seq 1 100); do
